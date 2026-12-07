@@ -27,6 +27,7 @@ Highlights are marked with a pancake 🥞
 - core: Compare verifying key bytes, not string [#1639](https://github.com/p2panda/p2panda/pull/1639)
 - store: Fix breaking ordering migration in database introduced in `v0.8.0` [#1642](https://github.com/p2panda/p2panda/pull/1642)
 - net: Stop the gossip receiver actor when its event stream ends, instead of polling the ended stream in a loop [#1644](https://github.com/p2panda/p2panda/pull/1644)
+- net: Start one sync session per node and topic, not one per topic the node holds [#1645](https://github.com/p2panda/p2panda/pull/1645)
 
 ## [0.8.2] - 25/11/2026
 
