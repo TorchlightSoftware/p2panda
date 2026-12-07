@@ -19,6 +19,7 @@ Highlights are marked with a pancake 🥞
 ### Changed
 
 - net: Use iroh v1.6.0 [#1647](https://github.com/p2panda/p2panda/pull/1647)
+- net: Subscribing to a new topic runs a discovery session at once with every reachable node in the address book, so nodes already known learn of the shared topic without waiting for a random walk [#1643](https://github.com/p2panda/p2panda/pull/1643)
 
 ### Fixed
 
