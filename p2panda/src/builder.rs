@@ -13,6 +13,7 @@ use p2panda_store::sqlite::{SqlitePool, SqliteStoreBuilder};
 
 use crate::network::MdnsDiscoveryMode;
 use crate::node::{AckPolicy, Config, SpawnError};
+use crate::spaces::SpacesConfig;
 use crate::{Credentials, Node};
 
 /// Builder for `Node`.
@@ -211,6 +212,15 @@ impl NodeBuilder {
     /// maximum message size for broadcast. The default maximum message size is 4096 bytes.
     pub fn gossip_config(mut self, config: GossipConfig) -> Self {
         self.config.network.gossip = config;
+        self
+    }
+
+    /// Defines custom spaces configuration parameters.
+    ///
+    /// This allows setting the lifetime and rotation of key bundles, and keeping application
+    /// messages out of each space's causal graph so an application can prune them.
+    pub fn spaces_config(mut self, config: SpacesConfig) -> Self {
+        self.config.spaces = config;
         self
     }
 

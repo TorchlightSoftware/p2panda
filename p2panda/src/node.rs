@@ -105,8 +105,7 @@ impl Node {
             forge.clone(),
             credentials.clone(),
             store.clone(),
-            // TODO: Expose -spaces configuration to public API.
-            SpacesConfig::default(),
+            config.spaces.clone(),
         )?;
 
         let egress = Egress::new();
@@ -832,6 +831,7 @@ pub enum AckPolicy {
 pub(crate) struct Config {
     pub ack_policy: AckPolicy,
     pub network: NetworkConfig,
+    pub spaces: SpacesConfig,
 }
 
 /// Error occurred when spawning network or store processes.

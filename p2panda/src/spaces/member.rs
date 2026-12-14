@@ -409,6 +409,7 @@ mod tests {
                 Config {
                     pre_key_lifetime: Duration::from_millis(2000),
                     pre_key_rotate_after: Duration::from_millis(1000),
+                    ..Config::default()
                 },
             )
             .unwrap()

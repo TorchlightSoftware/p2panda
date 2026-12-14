@@ -30,8 +30,9 @@ pub struct EncryptionOrdererState {
     heads: Vec<OperationId>,
 
     /// Graph of all operations processed by this group.
-    // TODO: currently application messages are also included in the dependency graph, we want to
-    // separate these from control messages eventually in order to support pruning.
+    ///
+    /// Application messages are included unless the spaces are configured to keep them out
+    /// (`Config::independent_application_messages`), which supports pruning them.
     graph: DiGraphMap<OperationId, ()>,
 
     /// Queue of operations we have not yet processed.

@@ -9,6 +9,10 @@ Highlights are marked with a pancake 🥞
 
 ## Unreleased
 
+### Added
+
+- spaces: Keep application messages out of each space's causal graph, so an application can prune them, and set spaces configuration on the node builder
+
 ## [0.8.3] - 8/12/2026
 
 ### Added
