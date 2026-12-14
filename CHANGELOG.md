@@ -9,25 +9,35 @@ Highlights are marked with a pancake 🥞
 
 ## Unreleased
 
+### Added
+
+- net, node: Configure a relay in full (its QUIC address discovery port, or none) and the certificate authorities trusted for relays [#PR](https://github.com/p2panda/p2panda/pull/PR)
+- node: `Node::store` and `Node::endpoint` on the regular API, for pruning a node's logs, inserting operations, and running protocols of an application's own over its endpoint, and `spaces::application_log_id`, the log of an author's application messages in a space
+
+### Changed
+
+- net: Subscribing to a new topic runs a discovery session at once with every reachable node in the address book, so nodes already known learn of the shared topic without waiting for a random walk [#1643](https://github.com/p2panda/p2panda/pull/1643)
+
+### Fixed
+
+- net: Stop the gossip receiver actor when its event stream ends, instead of polling the ended stream in a loop [#1644](https://github.com/p2panda/p2panda/pull/1644)
+- net: Start one sync session per node and topic, not one per topic the node holds [#1645](https://github.com/p2panda/p2panda/pull/1645)
+
 ## [0.8.3] - 8/12/2026
 
 ### Added
 
 - net: Introduce a unified `IrohNetwork` API [#1609](https://github.com/p2panda/p2panda/pull/1609)
 - node: Define `EventDelivery` traits and types [#1608](https://github.com/p2panda/p2panda/pull/1608)
-- net, node: Configure a relay in full (its QUIC address discovery port, or none) and the certificate authorities trusted for relays [#PR](https://github.com/p2panda/p2panda/pull/PR)
 
 ### Changed
 
 - net: Use iroh v1.6.0 [#1647](https://github.com/p2panda/p2panda/pull/1647)
-- net: Subscribing to a new topic runs a discovery session at once with every reachable node in the address book, so nodes already known learn of the shared topic without waiting for a random walk [#1643](https://github.com/p2panda/p2panda/pull/1643)
 
 ### Fixed
 
 - core: Compare verifying key bytes, not string [#1639](https://github.com/p2panda/p2panda/pull/1639)
 - store: Fix breaking ordering migration in database introduced in `v0.8.0` [#1642](https://github.com/p2panda/p2panda/pull/1642)
-- net: Stop the gossip receiver actor when its event stream ends, instead of polling the ended stream in a loop [#1644](https://github.com/p2panda/p2panda/pull/1644)
-- net: Start one sync session per node and topic, not one per topic the node holds [#1645](https://github.com/p2panda/p2panda/pull/1645)
 
 ## [0.8.2] - 25/11/2026
 
