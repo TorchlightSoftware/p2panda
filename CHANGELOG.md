@@ -13,6 +13,7 @@ Highlights are marked with a pancake 🥞
 
 - net, node: Configure a relay in full (its QUIC address discovery port, or none) and the certificate authorities trusted for relays [#PR](https://github.com/p2panda/p2panda/pull/PR)
 - node: `Node::store` and `Node::endpoint` on the regular API, for pruning a node's logs, inserting operations, and running protocols of an application's own over its endpoint, and `spaces::application_log_id`, the log of an author's application messages in a space
+- node: Take logs from where the application vouches they start, for logs it prunes by its own means
 
 ### Changed
 

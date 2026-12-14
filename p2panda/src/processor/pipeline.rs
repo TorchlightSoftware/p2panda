@@ -13,7 +13,7 @@ use p2panda_store::SqliteStore;
 use p2panda_stream::StreamLayerExt;
 use p2panda_stream::groups::Groups;
 use p2panda_stream::hooks::{Hooks, ProcessorHooksList};
-use p2panda_stream::ingest::Ingest;
+use p2panda_stream::ingest::{Ingest, LogStart};
 use p2panda_stream::log_prune::LogPrune;
 use p2panda_stream::orderer::{Orderer, OrdererResult};
 use serde::{Deserialize, Serialize};
@@ -179,6 +179,7 @@ where
         spaces_manager: SpacesManager,
         egress_handle: EgressHandle,
         post_hooks: ProcessorHooksList<Event<L, E, TP>>,
+        log_start: Option<LogStart<L, E>>,
     ) -> Self {
         let pipeline_id = id.into();
 
@@ -214,7 +215,8 @@ where
 
                         // Prepare event processing pipeline.
                         let ingest =
-                            Ingest::<SqliteStore, Event<L, E, TP>, L, E, TP>::new(store.clone());
+                            Ingest::<SqliteStore, Event<L, E, TP>, L, E, TP>::new(store.clone())
+                                .with_log_start(log_start);
                         let orderer = Orderer::<SqliteStore, Event<L, E, TP>, E>::from_namespace(
                             store.clone(),
                             pipeline_id.to_string(),
@@ -534,6 +536,7 @@ mod tests {
             spaces_manager,
             egress.handle(),
             ProcessorHooksList::new(),
+            None,
         );
 
         let log = TestLog::new();
@@ -598,6 +601,7 @@ mod tests {
             spaces_manager,
             egress.handle(),
             ProcessorHooksList::new(),
+            None,
         );
 
         let mut events = Vec::new();
@@ -662,6 +666,7 @@ mod tests {
             spaces_manager,
             egress.handle(),
             ProcessorHooksList::new(),
+            None,
         );
 
         let log_icebear = TestLog::new();
@@ -824,6 +829,7 @@ mod tests {
             spaces_manager,
             egress.handle(),
             hooks,
+            None,
         );
         let pipeline_clone = pipeline.clone();
 

@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 
 //! Methods to handle p2panda operations.
+use std::sync::Arc;
+
 use p2panda_core::prune::validate_prunable_backlink;
 use p2panda_core::{
     AnyHeader, AnyOperation, Extensions, Hash, LogId, Operation, SeqNum, VerifyingKey,
@@ -35,6 +37,38 @@ pub enum IngestResult<E> {
     Outdated,
 }
 
+/// Decides whether a log may start at an operation past its first, when this node holds none of
+/// that log.
+///
+/// An application which prunes logs by its own means, for example behind a snapshot of the state
+/// they produced, vouches for the operations before such a start: the node then takes the log from
+/// there, as though the operation carried a prune flag, without deleting anything. Without it, a
+/// node only takes a log from its first operation or from one carrying a prune flag.
+///
+/// It is consulted for the first operation of a log only: once a node holds any operation of a
+/// log, every later one must link back to the one before it.
+#[derive(Clone)]
+#[allow(clippy::type_complexity)]
+pub struct LogStart<L, E>(Arc<dyn Fn(&Operation<E>, &L) -> bool + Send + Sync>);
+
+impl<L, E> LogStart<L, E> {
+    /// Vouches for each log starting where `vouches` answers true.
+    pub fn new(vouches: impl Fn(&Operation<E>, &L) -> bool + Send + Sync + 'static) -> Self {
+        Self(Arc::new(vouches))
+    }
+
+    /// Whether the application vouches for the operations before this one in its log.
+    pub fn vouches(&self, operation: &Operation<E>, log_id: &L) -> bool {
+        (self.0)(operation, log_id)
+    }
+}
+
+impl<L, E> std::fmt::Debug for LogStart<L, E> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("LogStart")
+    }
+}
+
 /// Checks an incoming operation to ensure correct formatting and log integrity before persisting it
 /// into the store when valid. This function is idempotent; duplicate operations are ignored.
 ///
@@ -43,7 +77,7 @@ pub enum IngestResult<E> {
 ///
 /// Can optionally be extended with an [`OooBuffer`] (Out-Of-Order) for offering a configurable
 /// window for incoming operations to wait in memory if they can't be validated yet due to missing
-/// predecessors.
+/// predecessors, and with a [`LogStart`] for taking logs whose earlier operations were pruned.
 pub async fn ingest_operation<S, L, E, TP>(
     store: &S,
     ooo: Option<&OooBuffer<L, E>>,
@@ -53,6 +87,7 @@ pub async fn ingest_operation<S, L, E, TP>(
     log_id: &L,
     topic: &TP,
     prune_flag: bool,
+    log_start: Option<&LogStart<L, E>>,
 ) -> Result<IngestResult<E>, IngestError>
 where
     S: Transaction
@@ -103,33 +138,54 @@ where
         return Ok(IngestResult::AlreadyExists);
     }
 
-    // 3. Out-of-order buffering (optional)
+    // 3. Log start
+    // ============
+
+    // Get log frontier.
+    let latest_header = store
+        .get_latest_entry_tx(&operation.header.verifying_key, log_id)
+        .await
+        .map_err(|err| IngestError::StoreError(err.to_string()))?
+        .map(|operation| operation.header);
+
+    // Ask the application, if this node holds none of the log, whether it vouches for the log
+    // starting at this operation.
+    let vouched_start = starts_log(latest_header.as_ref(), operation, log_id, log_start);
+
+    // 4. Out-of-order buffering (optional)
     // ====================================
 
     let result = if let Some(ooo) = ooo {
-        // Get log frontier.
-        let latest_header = store
-            .get_latest_entry_tx(&operation.header.verifying_key, log_id)
-            .await
-            .map_err(|err| IngestError::StoreError(err.to_string()))?
-            .map(|operation| operation.header);
-
         // Handle out-of-order operations. This gives us a bounded window of buffering
         // ooo-operations until they are in-order without rejecting them.
         match ooo
-            .process(operation, latest_header.as_ref(), log_id, prune_flag)
+            .process(
+                operation,
+                latest_header.as_ref(),
+                log_id,
+                prune_flag || vouched_start,
+            )
             .await
         {
             // Operation is in-order, process it normally.
             OooResult::InOrder(operation) => {
-                check_log_and_insert(store, operation, log_id, topic, prune_flag).await?;
+                check_log_and_insert(store, operation, log_id, topic, prune_flag, vouched_start)
+                    .await?;
                 IngestResult::Inserted
             }
 
             // Buffered operations are now in order, we process them all in bulk.
             OooResult::Ordered(operations) => {
                 for operation in &operations {
-                    check_log_and_insert(store, operation, log_id, topic, prune_flag).await?;
+                    check_log_and_insert(
+                        store,
+                        operation,
+                        log_id,
+                        topic,
+                        prune_flag,
+                        vouched_start,
+                    )
+                    .await?;
                 }
 
                 IngestResult::Ordered(operations)
@@ -141,7 +197,7 @@ where
     } else {
         // We don't handle out-of-order operations, continue to validate and insert if operation is
         // in-order, otherwise reject it.
-        check_log_and_insert(store, operation, log_id, topic, prune_flag).await?;
+        check_log_and_insert(store, operation, log_id, topic, prune_flag, vouched_start).await?;
         IngestResult::Inserted
     };
 
@@ -159,6 +215,7 @@ async fn check_log_and_insert<S, L, E, TP>(
     log_id: &L,
     topic: &TP,
     prune_flag: bool,
+    vouched_start: bool,
 ) -> Result<(), IngestError>
 where
     S: Transaction
@@ -168,7 +225,7 @@ where
     L: LogId,
     E: Extensions,
 {
-    // 4. Log integrity checks
+    // 5. Log integrity checks
     // =======================
 
     let latest_header = store
@@ -177,19 +234,20 @@ where
         .map_err(|err| IngestError::StoreError(err.to_string()))?
         .map(|operation| operation.header);
 
-    // If no pruning flag is set, we expect the log to have integrity with the previously given
-    // operation.
+    // If no pruning flag is set, and the application does not vouch for the log starting here, we
+    // expect the log to have integrity with the previously given operation.
     //
     // TODO: We can remove the header Clone and Into here once we update OperationStore to use
     // AnyOperation. See issue: https://github.com/p2panda/p2panda/issues/1018.
+    let without_backlink = prune_flag || (vouched_start && latest_header.is_none());
     validate_prunable_backlink(
         latest_header.as_ref(),
         &operation.header.clone().into(),
-        prune_flag,
+        without_backlink,
     )
     .map_err(IngestError::InvalidOperation)?;
 
-    // 5. Write to database
+    // 6. Write to database
     // ====================
 
     // Insert operation into store and associate its log with the given topic.
@@ -205,6 +263,17 @@ where
         .map_err(|err| IngestError::StoreError(err.to_string()))?;
 
     Ok(())
+}
+
+/// Whether the application vouches for a log starting at this operation: only asked when this node
+/// holds none of the log, see [`LogStart`].
+fn starts_log<L, E, H>(
+    latest_header: Option<&H>,
+    operation: &Operation<E>,
+    log_id: &L,
+    log_start: Option<&LogStart<L, E>>,
+) -> bool {
+    latest_header.is_none() && log_start.is_some_and(|start| start.vouches(operation, log_id))
 }
 
 /// Checks an incoming operation to ensure correct formatting and log integrity.
@@ -278,6 +347,8 @@ pub enum IngestError {
 #[cfg(test)]
 mod tests {
     use std::assert_matches;
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
 
     use p2panda_core::test_utils::TestLog;
     use p2panda_core::{Hash, Header, Operation, SigningKey, Topic, VerifyingKey};
@@ -287,7 +358,7 @@ mod tests {
 
     use crate::ingest::ooo::OooBuffer;
 
-    use super::{IngestResult, ingest_operation};
+    use super::{IngestResult, LogStart, ingest_operation};
 
     #[tokio::test]
     async fn valid_log() {
@@ -296,7 +367,7 @@ mod tests {
 
         for i in 0..128 {
             let operation = log.operation(format!("{i}").as_bytes(), ());
-            let result = ingest_operation(&store, None, &operation, &1, &1, false).await;
+            let result = ingest_operation(&store, None, &operation, &1, &1, false, None).await;
             assert!(result.is_ok());
         }
     }
@@ -307,13 +378,13 @@ mod tests {
         let log = TestLog::new();
         let operation = log.operation(b"same same", ());
 
-        let result = ingest_operation(&store, None, &operation, &1, &1, false)
+        let result = ingest_operation(&store, None, &operation, &1, &1, false, None)
             .await
             .unwrap();
         std::assert_matches!(result, IngestResult::<()>::Inserted);
 
         // Inserting duplicates is ok and are silently ignored.
-        let result = ingest_operation(&store, None, &operation, &1, &1, false)
+        let result = ingest_operation(&store, None, &operation, &1, &1, false, None)
             .await
             .unwrap();
         std::assert_matches!(result, IngestResult::AlreadyExists);
@@ -330,29 +401,77 @@ mod tests {
         let dogs = [2; 32];
         let cats = [3; 32];
 
-        ingest_operation(&store, None, &log_0.operation(b"Do", ()), &0, &dogs, false)
-            .await
-            .unwrap();
+        ingest_operation(
+            &store,
+            None,
+            &log_0.operation(b"Do", ()),
+            &0,
+            &dogs,
+            false,
+            None,
+        )
+        .await
+        .unwrap();
 
-        ingest_operation(&store, None, &log_0.operation(b"Re", ()), &0, &dogs, false)
-            .await
-            .unwrap();
+        ingest_operation(
+            &store,
+            None,
+            &log_0.operation(b"Re", ()),
+            &0,
+            &dogs,
+            false,
+            None,
+        )
+        .await
+        .unwrap();
 
-        ingest_operation(&store, None, &log_1.operation(b"Mi", ()), &1, &dogs, false)
-            .await
-            .unwrap();
+        ingest_operation(
+            &store,
+            None,
+            &log_1.operation(b"Mi", ()),
+            &1,
+            &dogs,
+            false,
+            None,
+        )
+        .await
+        .unwrap();
 
-        ingest_operation(&store, None, &log_2.operation(b"Fa", ()), &2, &cats, false)
-            .await
-            .unwrap();
+        ingest_operation(
+            &store,
+            None,
+            &log_2.operation(b"Fa", ()),
+            &2,
+            &cats,
+            false,
+            None,
+        )
+        .await
+        .unwrap();
 
-        ingest_operation(&store, None, &log_2.operation(b"So", ()), &2, &cats, false)
-            .await
-            .unwrap();
+        ingest_operation(
+            &store,
+            None,
+            &log_2.operation(b"So", ()),
+            &2,
+            &cats,
+            false,
+            None,
+        )
+        .await
+        .unwrap();
 
-        ingest_operation(&store, None, &log_2.operation(b"La", ()), &2, &cats, false)
-            .await
-            .unwrap();
+        ingest_operation(
+            &store,
+            None,
+            &log_2.operation(b"La", ()),
+            &2,
+            &cats,
+            false,
+            None,
+        )
+        .await
+        .unwrap();
 
         // Topic "dogs" contains two logs: 0 with two operations and 1 with one operation.
         let authors =
@@ -403,7 +522,7 @@ mod tests {
             .build(&signing_key, ());
 
         let operation = Operation::from_parts(header, None);
-        let result = ingest_operation(&store, None, &operation, &1, &1, false).await;
+        let result = ingest_operation(&store, None, &operation, &1, &1, false, None).await;
 
         assert!(result.is_err());
     }
@@ -421,14 +540,14 @@ mod tests {
         let operation = Operation::from_parts(header, None);
 
         let prune_flag = true; // Ingest does not do any pruning, but the flag affects validation.
-        let result = ingest_operation(&store, None, &operation, &1, &1, prune_flag).await;
+        let result = ingest_operation(&store, None, &operation, &1, &1, prune_flag, None).await;
         assert!(result.is_ok());
 
         // 2. Create an operation which is from an "outdated" seq from before the log was pruned.
         let header = Header::builder().build(&signing_key, ());
         let operation = Operation::from_parts(header, None);
 
-        let result = ingest_operation(&store, None, &operation, &1, &1, false).await;
+        let result = ingest_operation(&store, None, &operation, &1, &1, false, None).await;
         assert!(result.is_err());
     }
 
@@ -447,14 +566,30 @@ mod tests {
 
         // Ingest second operation in log (seq_num=1) which has a pruning point. We expect this to
         // be a valid operation and successfully ingested.
-        let result =
-            ingest_operation(&store, Some(&ooo), &operation_1, &log_id, &topic, true).await;
+        let result = ingest_operation(
+            &store,
+            Some(&ooo),
+            &operation_1,
+            &log_id,
+            &topic,
+            true,
+            None,
+        )
+        .await;
         assert_matches!(result, Ok(IngestResult::<()>::Inserted));
 
         // The next operation is "from the past" (out-of-order) and already redundant due to pruning
         // of the log before.
-        let result =
-            ingest_operation(&store, Some(&ooo), &operation_0, &log_id, &topic, false).await;
+        let result = ingest_operation(
+            &store,
+            Some(&ooo),
+            &operation_0,
+            &log_id,
+            &topic,
+            false,
+            None,
+        )
+        .await;
         assert_matches!(result, Ok(IngestResult::Outdated));
     }
 
@@ -472,16 +607,40 @@ mod tests {
         let log_id = 0;
         let topic = Topic::random();
 
-        let result =
-            ingest_operation(&store, Some(&ooo), &operation_1, &log_id, &topic, false).await;
+        let result = ingest_operation(
+            &store,
+            Some(&ooo),
+            &operation_1,
+            &log_id,
+            &topic,
+            false,
+            None,
+        )
+        .await;
         assert_matches!(result, Ok(IngestResult::OutOfOrder));
 
-        let result =
-            ingest_operation(&store, Some(&ooo), &operation_2, &log_id, &topic, false).await;
+        let result = ingest_operation(
+            &store,
+            Some(&ooo),
+            &operation_2,
+            &log_id,
+            &topic,
+            false,
+            None,
+        )
+        .await;
         assert_matches!(result, Ok(IngestResult::OutOfOrder));
 
-        let result =
-            ingest_operation(&store, Some(&ooo), &operation_0, &log_id, &topic, false).await;
+        let result = ingest_operation(
+            &store,
+            Some(&ooo),
+            &operation_0,
+            &log_id,
+            &topic,
+            false,
+            None,
+        )
+        .await;
         assert_eq!(
             result,
             Ok(IngestResult::Ordered(vec![
@@ -490,5 +649,71 @@ mod tests {
                 operation_2
             ]))
         );
+    }
+
+    #[tokio::test]
+    async fn a_log_starts_where_the_application_vouches_it_does() {
+        let log = TestLog::new();
+        let operations: Vec<Operation<()>> = (0..6)
+            .map(|i| log.operation(format!("{i}").as_bytes(), ()))
+            .collect();
+        let vouching = |vouches: bool| {
+            let asked = Arc::new(AtomicUsize::new(0));
+            let counted = asked.clone();
+            let start = LogStart::new(move |_: &Operation<()>, _: &usize| {
+                counted.fetch_add(1, Ordering::SeqCst);
+                vouches
+            });
+            (start, asked)
+        };
+
+        // Without a log start, a log can't begin past its first operation.
+        let store = SqliteStore::temporary().await;
+        let result = ingest_operation(&store, None, &operations[2], &1, &1, false, None).await;
+        assert!(result.is_err());
+
+        // Nor when the application doesn't vouch for the operations before it.
+        let (refusing, _) = vouching(false);
+        let result =
+            ingest_operation(&store, None, &operations[2], &1, &1, false, Some(&refusing)).await;
+        assert!(result.is_err());
+
+        // When it does, the log starts there, with or without an out-of-order buffer, and the
+        // operations after it link back as usual: the application is asked once, for the start.
+        for ooo in [None, Some(OooBuffer::with_capacity(32))] {
+            let store = SqliteStore::temporary().await;
+            let (vouched, asked) = vouching(true);
+            for operation in &operations[2..4] {
+                let result = ingest_operation(
+                    &store,
+                    ooo.as_ref(),
+                    operation,
+                    &1,
+                    &1,
+                    false,
+                    Some(&vouched),
+                )
+                .await;
+                std::assert_matches!(result, Ok(IngestResult::Inserted));
+            }
+            assert_eq!(asked.load(Ordering::SeqCst), 1);
+
+            // A gap after the start is still refused, or waits in the buffer.
+            let result = ingest_operation(
+                &store,
+                ooo.as_ref(),
+                &operations[5],
+                &1,
+                &1,
+                false,
+                Some(&vouched),
+            )
+            .await;
+            match ooo {
+                None => assert!(result.is_err()),
+                Some(_) => std::assert_matches!(result, Ok(IngestResult::OutOfOrder)),
+            }
+            assert_eq!(asked.load(Ordering::SeqCst), 1);
+        }
     }
 }
