@@ -14,10 +14,11 @@ use tokio::sync::Notify;
 
 use crate::Processor;
 use crate::ingest::args::IngestArgs;
-use crate::ingest::operation::{IngestError, IngestResult, ingest_operation};
+use crate::ingest::operation::{IngestError, IngestResult, LogStart, ingest_operation};
 
 pub struct Ingest<S, T, L, E, TP> {
     store: S,
+    log_start: Option<LogStart<L, E>>,
     notify: Notify,
     queue: RefCell<VecDeque<(T, IngestResult<E>)>>,
     _marker: PhantomData<(L, TP)>,
@@ -35,10 +36,18 @@ where
     pub fn new(store: S) -> Self {
         Self {
             store,
+            log_start: None,
             notify: Notify::new(),
             queue: RefCell::new(VecDeque::new()),
             _marker: PhantomData,
         }
+    }
+
+    /// Takes logs whose earlier operations were pruned from where the application vouches they
+    /// start, see [`LogStart`].
+    pub fn with_log_start(mut self, log_start: Option<LogStart<L, E>>) -> Self {
+        self.log_start = log_start;
+        self
     }
 }
 
@@ -67,6 +76,7 @@ where
             &args.log_id,
             &args.topic,
             args.prune_flag,
+            self.log_start.as_ref(),
         )
         .await;
 

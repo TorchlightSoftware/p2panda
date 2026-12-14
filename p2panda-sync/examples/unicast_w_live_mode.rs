@@ -165,6 +165,7 @@ impl Node {
             &operation.header.extensions.log_id,
             &topic,
             false,
+            None,
         )
         .await?;
 

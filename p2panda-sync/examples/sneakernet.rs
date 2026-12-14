@@ -286,8 +286,16 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                         let operation: Operation<CustomExtensions> =
                             operation.clone().try_into()?;
 
-                        ingest_operation(&sloth_store, None, &operation, &log_id, &topic, false)
-                            .await?;
+                        ingest_operation(
+                            &sloth_store,
+                            None,
+                            &operation,
+                            &log_id,
+                            &topic,
+                            false,
+                            None,
+                        )
+                        .await?;
                     }
                 }
             }

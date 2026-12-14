@@ -9,6 +9,10 @@ Highlights are marked with a pancake 🥞
 
 ## Unreleased
 
+### Added
+
+- node: Take logs from where the application vouches they start, for logs it prunes by its own means
+
 ## [0.8.3] - 8/12/2026
 
 ### Added

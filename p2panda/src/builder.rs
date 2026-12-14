@@ -11,8 +11,11 @@ use p2panda_net::{NetworkId, NodeId};
 use p2panda_store::SqliteStore;
 use p2panda_store::sqlite::{SqlitePool, SqliteStoreBuilder};
 
+use p2panda_stream::ingest::LogStart;
+
 use crate::network::MdnsDiscoveryMode;
 use crate::node::{AckPolicy, Config, SpawnError};
+use crate::operation::{LogId, Operation};
 use crate::{Credentials, Node};
 
 /// Builder for `Node`.
@@ -211,6 +214,26 @@ impl NodeBuilder {
     /// maximum message size for broadcast. The default maximum message size is 4096 bytes.
     pub fn gossip_config(mut self, config: GossipConfig) -> Self {
         self.config.network.gossip = config;
+        self
+    }
+
+    /// Takes logs whose earlier operations were pruned from where the application vouches they
+    /// start.
+    ///
+    /// An application which prunes the logs of a space or topic by its own means, for example
+    /// behind a snapshot of the state they produced, vouches for the operations before a log's
+    /// start: when this node holds none of a log and receives an operation past its first,
+    /// `vouches` decides whether to take the log from there, as though that operation carried a
+    /// prune flag. Nothing is deleted, and once the node holds an operation of a log, every later
+    /// one must link back to the one before it.
+    ///
+    /// If left unset, a node takes a log only from its first operation, or from one carrying a
+    /// prune flag.
+    pub fn log_start(
+        mut self,
+        vouches: impl Fn(&Operation, &LogId) -> bool + Send + Sync + 'static,
+    ) -> Self {
+        self.config.log_start = Some(LogStart::new(vouches));
         self
     }
 

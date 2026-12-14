@@ -13,6 +13,7 @@ use p2panda_store::sqlite::{SqliteError, SqliteStore, SqliteStoreBuilder};
 use p2panda_store::topics::TopicStore;
 use p2panda_store::tx;
 use p2panda_stream::hooks::ProcessorHooksList;
+use p2panda_stream::ingest::LogStart;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 use tokio::sync::broadcast;
@@ -24,6 +25,7 @@ use crate::egress::{DispatchError, Egress, StreamType};
 use crate::forge::{Forge, OperationForge};
 use crate::hooks::RepairHook;
 use crate::network::{Network, NetworkConfig, NetworkError};
+use crate::operation::{Extensions, LogId};
 use crate::spaces::repair::{RepairCommandError, RepairTask};
 use crate::spaces::types::{NoBody, SpacesManager, SpacesManagerError};
 use crate::spaces::{
@@ -392,6 +394,7 @@ impl Node {
             self.spaces_manager.clone(),
             self.egress.handle(),
             post_pipeline_hooks,
+            self.config.log_start.clone(),
         );
 
         let (tx, rx) = processed_stream(
@@ -832,6 +835,7 @@ pub enum AckPolicy {
 pub(crate) struct Config {
     pub ack_policy: AckPolicy,
     pub network: NetworkConfig,
+    pub log_start: Option<LogStart<LogId, Extensions>>,
 }
 
 /// Error occurred when spawning network or store processes.
