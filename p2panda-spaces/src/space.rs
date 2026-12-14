@@ -22,6 +22,7 @@ use p2panda_store::spaces::{SpacesMessageStore, SpacesStore};
 use thiserror::Error;
 use tracing::debug;
 
+use crate::config::Config;
 use crate::encryption::dgm::EncryptionMembershipState;
 use crate::encryption::message::{EncryptionArgs, EncryptionMessage};
 use crate::event::{Event, encryption_output_to_space_events, to_space_event};
@@ -581,6 +582,7 @@ where
     pub(crate) fn handle_application_message(
         mut space_y: SpaceState<C>,
         message: &ApplicationMessage,
+        config: &Config,
     ) -> Result<(SpaceState<C>, Vec<Event<C>>), SpaceError<F, C>> {
         // Check that the publisher of this application message has write access.
         verify_claimed_write_access::<_, _, _, _, StrongRemoveResolver<C>>(
@@ -598,10 +600,12 @@ where
         space_y.encryption_y = encryption_y;
 
         // Update dependencies.
-        space_y
-            .encryption_y
-            .orderer
-            .add_dependency(encryption_message.id(), &message.space_dependencies);
+        order_application_message(
+            &mut space_y,
+            encryption_message.id(),
+            &message.space_dependencies,
+            config,
+        );
 
         let mut events = encryption_output_to_space_events(
             &space_y.space_id,
@@ -620,6 +624,13 @@ where
         // (create/add) welcome message. For that reason application messages from members which
         // have been removed at a causally later point (not concurrently) will not be affected by
         // this filter and are correctly forwarded to the application layer.
+        //
+        // Application messages kept out of the causal graph lose that guarantee, so they are
+        // forwarded on their historically valid claim alone, for the application to judge.
+        if config.independent_application_messages {
+            return Ok((space_y, events));
+        }
+
         let has_write_access =
             space_y
                 .groups_y
@@ -837,7 +848,8 @@ where
 
         // Modify.
 
-        let (space_y, message, event) = Self::apply_publish(&tx.ctx, space_y, plaintext).await?;
+        let (space_y, message, event) =
+            Self::apply_publish(&tx.ctx, space_y, plaintext, self.manager.config()).await?;
 
         // Write.
 
@@ -860,6 +872,7 @@ where
         ctx: &Context<'_, S, F>,
         mut space_y: SpaceState<C>,
         plaintext: &[u8],
+        config: &Config,
     ) -> Result<(SpaceState<C>, F::Message, Event<C>), SpaceError<F, C>> {
         if !space_y.encryption_y.orderer.is_welcomed() {
             return Err(SpaceError::NotWelcomed(space_y.space_id));
@@ -900,10 +913,7 @@ where
         let message = ctx.forge(args).await?;
 
         // Update dependencies.
-        space_y
-            .encryption_y
-            .orderer
-            .add_dependency(message.hash(), &dependencies);
+        order_application_message(&mut space_y, message.hash(), &dependencies, config);
 
         let event = Event::Application {
             space_id: space_y.space_id,
@@ -960,6 +970,22 @@ impl<C, M> RepairOutput<C, M> {
 
     pub fn events(&self) -> impl Iterator<Item = &Event<C>> {
         self.messages.iter().flat_map(|(_, events)| events)
+    }
+}
+
+/// Record an application message in the space's causal graph, so later messages depend on it,
+/// unless application messages are kept out of it (`Config::independent_application_messages`).
+fn order_application_message<C>(
+    space_y: &mut SpaceState<C>,
+    id: OperationId,
+    dependencies: &[OperationId],
+    config: &Config,
+) {
+    if !config.independent_application_messages {
+        space_y
+            .encryption_y
+            .orderer
+            .add_dependency(id, dependencies);
     }
 }
 

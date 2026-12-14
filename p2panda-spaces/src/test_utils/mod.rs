@@ -46,9 +46,13 @@ pub struct TestPeer {
 
 impl TestPeer {
     pub async fn new(peer_id: TestPeerId) -> Self {
+        Self::configured(peer_id, Config::default()).await
+    }
+
+    /// A peer whose credentials derive from its id, as with `new`, under the configuration given.
+    pub async fn configured(peer_id: TestPeerId, config: Config) -> Self {
         let rng = Rng::from_seed([peer_id; 32]);
         let credentials = Credentials::from_rng(&rng).unwrap();
-        let config = Config::default();
         Self::new_with_config(peer_id, credentials, config, rng).await
     }
 

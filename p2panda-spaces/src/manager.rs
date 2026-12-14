@@ -158,6 +158,10 @@ where
         StateReader::new(&self.inner.store, &self.inner.credentials)
     }
 
+    pub(crate) fn config(&self) -> &Config {
+        &self.inner.config
+    }
+
     fn identity(&self) -> IdentityManager<F, C> {
         IdentityManager::new(self.inner.config.clone())
     }
@@ -430,6 +434,7 @@ where
                 let (space_y, events) = Space::<S, F, C>::handle_application_message(
                     space_y,
                     &SpacesMessage::application(message),
+                    self.config(),
                 )
                 .map_err(ManagerError::Space)?;
 

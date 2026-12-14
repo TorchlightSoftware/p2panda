@@ -16,6 +16,7 @@ use p2panda_stream::ingest::LogStart;
 use crate::network::MdnsDiscoveryMode;
 use crate::node::{AckPolicy, Config, SpawnError};
 use crate::operation::{LogId, Operation};
+use crate::spaces::SpacesConfig;
 use crate::{Credentials, Node};
 
 /// Builder for `Node`.
@@ -251,6 +252,15 @@ impl NodeBuilder {
         vouches: impl Fn(&Operation, &LogId) -> bool + Send + Sync + 'static,
     ) -> Self {
         self.config.log_start = Some(LogStart::new(vouches));
+        self
+    }
+
+    /// Defines custom spaces configuration parameters.
+    ///
+    /// This allows setting the lifetime and rotation of key bundles, and keeping application
+    /// messages out of each space's causal graph so an application can prune them.
+    pub fn spaces_config(mut self, config: SpacesConfig) -> Self {
+        self.config.spaces = config;
         self
     }
 
