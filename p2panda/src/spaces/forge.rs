@@ -186,10 +186,7 @@ impl p2panda_spaces::Forge<AuthCapabilities> for OperationForge {
                 let body = ciphertext.clone();
 
                 // Every author maintains their own log of application messages _per_ space.
-                let log_id = logid_digest_from_slices! (
-                    space_id.as_bytes() => p2panda_core::hash::HASH_LEN,
-                    SPACE_APPLICATION_MESSAGE
-                );
+                let log_id = application_log_id(space_id);
 
                 let extensions = Extensions::builder(log_id).build_space(args.into());
 
@@ -207,6 +204,17 @@ impl p2panda_spaces::Forge<AuthCapabilities> for OperationForge {
 
 pub(crate) fn member_log_id() -> LogId {
     LogId::digest(MEMBER_CONTROL_MESSAGE)
+}
+
+/// The log every author keeps of the application messages it publishes into a space.
+///
+/// Applications pruning a space's messages from a node's store (`Node::store`) name each author's
+/// log by it.
+pub fn application_log_id(space_id: SpaceId) -> LogId {
+    logid_digest_from_slices!(
+        space_id.as_bytes() => p2panda_core::hash::HASH_LEN,
+        SPACE_APPLICATION_MESSAGE
+    )
 }
 
 fn space_log_id(space_id: SpaceId) -> LogId {

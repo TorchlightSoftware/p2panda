@@ -790,17 +790,28 @@ impl Node {
     ) -> Result<(), NetworkError> {
         self.network.insert_bootstrap(node_id, relay_url).await
     }
-}
 
-#[cfg(any(test, feature = "test_utils"))]
-impl Node {
     /// Returns a clone of the underlying store for this `Node`.
-    // NOTE(adz): This feels like something we would like to have on the regular Node API as well,
-    // I'll leave it here for now until we've made a decision.
+    ///
+    /// Applications pruning a node's logs by rules of their own (`prune_entries`), or inserting
+    /// operations they received outside of sync, work on it directly.
     pub fn store(&self) -> SqliteStore {
         self.store.clone()
     }
 
+    /// Returns the node's iroh endpoint.
+    ///
+    /// Applications run protocols of their own over it, registering a handler for an ALPN with
+    /// [`Endpoint::accept`](p2panda_net::Endpoint::accept) and connecting to other nodes by their
+    /// node id with [`Endpoint::connect`](p2panda_net::Endpoint::connect), which resolves their
+    /// addresses through the node's address book.
+    pub fn endpoint(&self) -> p2panda_net::Endpoint {
+        self.network.endpoint.clone()
+    }
+}
+
+#[cfg(any(test, feature = "test_utils"))]
+impl Node {
     pub fn spaces_manager(&self) -> SpacesManager {
         self.spaces_manager.clone()
     }

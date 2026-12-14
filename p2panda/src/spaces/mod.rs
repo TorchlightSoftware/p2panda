@@ -18,6 +18,7 @@ use p2panda_spaces::Config;
 use p2panda_store::SqliteStore;
 
 // Re-export useful types.
+pub use forge::application_log_id;
 pub use p2panda_auth::AccessLevel;
 pub use p2panda_spaces::manager::ManagerError;
 pub use p2panda_spaces::{ActorId, GroupContext, GroupId, MemberId, SpaceContext, SpaceId};

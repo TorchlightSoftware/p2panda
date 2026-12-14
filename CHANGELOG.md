@@ -9,6 +9,10 @@ Highlights are marked with a pancake 🥞
 
 ## Unreleased
 
+### Added
+
+- node: `Node::store` and `Node::endpoint` on the regular API, for pruning a node's logs, inserting operations, and running protocols of an application's own over its endpoint, and `spaces::application_log_id`, the log of an author's application messages in a space
+
 ## [0.8.3] - 8/12/2026
 
 ### Added
